@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Real-Time Colored ASCII Camera</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Ascii Cam v2.0</title>
     <style>
         body {
             margin: 0;
@@ -19,48 +19,82 @@
         }
 
         canvas {
+            /* Ensures pixels stay sharp when scaled up */
             image-rendering: pixelated; 
             max-width: 100%;
             max-height: 100%;
         }
 
+        /* Container for buttons and sliders */
         #controls {
             position: absolute;
-            bottom: 20px;
-            background: rgba(0, 0, 0, 0.7);
-            padding: 10px;
-            border-radius: 8px;
+            bottom: 30px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 15px;
+            border-radius: 12px;
             text-align: center;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            backdrop-filter: blur(5px);
+            border: 1px solid #333;
+            z-index: 10;
+        }
+
+        .row {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            align-items: center;
         }
 
         button {
-            padding: 8px 16px;
-            font-size: 16px;
+            padding: 10px 20px;
+            font-size: 14px;
             cursor: pointer;
-            background: #333;
-            color: white;
-            border: 1px solid #555;
+            background: #222;
+            color: #0f0; /* Matrix green style */
+            border: 1px solid #0f0;
             border-radius: 4px;
+            font-family: inherit;
+            font-weight: bold;
+            text-transform: uppercase;
         }
 
-        button:hover {
-            background: #555;
+        button:active {
+            background: #0f0;
+            color: #000;
         }
 
-        /* Hide the raw video input */
-        video {
-            display: none;
+        label {
+            font-size: 12px;
+            color: #ccc;
         }
+
+        input[type=range] {
+            width: 150px;
+            accent-color: #0f0;
+        }
+
+        video { display: none; }
     </style>
 </head>
 <body>
 
     <video id="webcam" autoplay playsinline></video>
-    
     <canvas id="asciiCanvas"></canvas>
 
     <div id="controls">
-        <button id="toggleBtn">Start Camera</button>
+        <div class="row">
+            <button id="toggleBtn">Start</button>
+            <button id="switchCamBtn" disabled>Flip Cam</button>
+        </div>
+        <div class="row">
+            <label>Resolution: <span id="resVal">Low</span></label>
+        </div>
+        <div class="row">
+            <input type="range" id="resolutionSlider" min="8" max="40" value="16" step="2">
+        </div>
     </div>
 
     <script>
@@ -68,82 +102,130 @@
         const canvas = document.getElementById('asciiCanvas');
         const ctx = canvas.getContext('2d');
         const toggleBtn = document.getElementById('toggleBtn');
-        
-        let isStreaming = false;
+        const switchCamBtn = document.getElementById('switchCamBtn');
+        const resSlider = document.getElementById('resolutionSlider');
+        const resVal = document.getElementById('resVal');
 
-        // Density string: ordered from darkest to lightest
-        // You can swap this for different character sets
+        let isStreaming = false;
+        let animationId = null;
+        
+        // 'user' is front camera, 'environment' is back camera
+        let currentFacingMode = 'user'; 
+
+        // ASCII Density Map
         const density = "Ñ@#W$9876543210?!abc;:+=-,._ ";
 
-        // Configuration
-        const fontSize = 12; 
-        const fontName = 'Courier New';
+        // Update resolution label on slider change
+        resSlider.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value);
+            if (val < 12) resVal.innerText = "High";
+            else if (val < 24) resVal.innerText = "Med";
+            else resVal.innerText = "Low (Blocky)";
+        });
 
         async function startCamera() {
+            // Stop any existing stream first
+            stopCameraStream();
+
+            const constraints = {
+                audio: false,
+                video: {
+                    facingMode: currentFacingMode
+                }
+            };
+
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                const stream = await navigator.mediaDevices.getUserMedia(constraints);
                 video.srcObject = stream;
-                await video.play();
-                isStreaming = true;
-                toggleBtn.textContent = "Stop Camera";
-                requestAnimationFrame(renderAscii);
+                
+                // Wait for video to actually load data to prevent 0-dimension errors
+                video.onloadedmetadata = () => {
+                    video.play();
+                    isStreaming = true;
+                    toggleBtn.textContent = "Stop";
+                    switchCamBtn.disabled = false;
+                    renderAscii();
+                };
             } catch (err) {
-                console.error("Error accessing webcam: ", err);
-                alert("Could not access webcam. Please ensure permissions are granted.");
+                console.error("Camera Error:", err);
+                alert("Error: " + err.name);
             }
         }
 
-        function stopCamera() {
-            const stream = video.srcObject;
-            const tracks = stream.getTracks();
-            tracks.forEach(track => track.stop());
-            video.srcObject = null;
+        function stopCameraStream() {
+            if (video.srcObject) {
+                const tracks = video.srcObject.getTracks();
+                tracks.forEach(track => track.stop());
+                video.srcObject = null;
+            }
             isStreaming = false;
-            toggleBtn.textContent = "Start Camera";
+            cancelAnimationFrame(animationId);
+        }
+
+        function stopApp() {
+            stopCameraStream();
+            toggleBtn.textContent = "Start";
+            switchCamBtn.disabled = true;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
         }
 
+        // Toggle Start/Stop
         toggleBtn.addEventListener('click', () => {
-            if (!isStreaming) {
-                startCamera();
-            } else {
-                stopCamera();
-            }
+            if (!isStreaming) startCamera();
+            else stopApp();
         });
 
-        // Main rendering loop
+        // Switch Camera (Front/Back)
+        switchCamBtn.addEventListener('click', () => {
+            if (!isStreaming) return;
+            // Toggle mode
+            currentFacingMode = (currentFacingMode === 'user') ? 'environment' : 'user';
+            // Restart with new mode
+            startCamera();
+        });
+
         function renderAscii() {
             if (!isStreaming) return;
 
-            // We use an offscreen canvas (or simply logical scaling) to process pixel data
-            // We want fewer pixels than the screen resolution so we have 1 pixel per ASCII char
-            const rows = Math.floor(window.innerHeight / fontSize);
-            const cols = Math.floor(window.innerWidth / (fontSize * 0.6)); // 0.6 accounts for char aspect ratio
+            // Get dynamic font size from slider
+            // Larger font = fewer characters = "Lower Resolution"
+            const fontSize = parseInt(resSlider.value);
+            const fontName = 'Courier New';
 
-            // Create a small internal canvas to draw the video frame onto
-            // This is how we downsample the image efficiently
+            // Calculate grid dimensions
+            const rows = Math.ceil(window.innerHeight / fontSize);
+            const cols = Math.ceil(window.innerWidth / (fontSize * 0.6));
+
+            // Small offscreen canvas for processing pixels
             const smallCanvas = document.createElement('canvas');
             const smallCtx = smallCanvas.getContext('2d');
-            
             smallCanvas.width = cols;
             smallCanvas.height = rows;
 
-            // Draw video to small canvas
+            // HANDLE MIRRORING:
+            // If facing 'user', mirror the image. If 'environment', usually don't.
+            smallCtx.save();
+            if (currentFacingMode === 'user') {
+                smallCtx.translate(cols, 0);
+                smallCtx.scale(-1, 1);
+            }
             smallCtx.drawImage(video, 0, 0, cols, rows);
+            smallCtx.restore();
 
-            // Get the pixel data from the small canvas
+            // Extract pixel data
             const imageData = smallCtx.getImageData(0, 0, cols, rows);
             const data = imageData.data;
 
-            // Set up main canvas for text rendering
+            // Prepare main canvas
             canvas.width = window.innerWidth;
             canvas.height = window.innerHeight;
             ctx.fillStyle = '#000';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
             ctx.font = `${fontSize}px ${fontName}`;
             ctx.textBaseline = 'top';
 
-            // Loop through pixels
+            // Iterate and draw
             for (let y = 0; y < rows; y++) {
                 for (let x = 0; x < cols; x++) {
                     const index = (y * cols + x) * 4;
@@ -151,22 +233,21 @@
                     const g = data[index + 1];
                     const b = data[index + 2];
                     
-                    // Calculate brightness (human eye perception weights)
+                    // Brightness
                     const avg = (r * 0.299 + g * 0.587 + b * 0.114);
                     
-                    // Map brightness to a character index
                     const len = density.length;
                     const charIndex = Math.floor((avg / 255) * (len - 1));
                     const char = density[charIndex];
 
-                    // Draw the character with the original color
                     ctx.fillStyle = `rgb(${r},${g},${b})`;
                     ctx.fillText(char, x * (fontSize * 0.6), y * fontSize);
                 }
             }
 
-            requestAnimationFrame(renderAscii);
+            animationId = requestAnimationFrame(renderAscii);
         }
     </script>
 </body>
 </html>
+
