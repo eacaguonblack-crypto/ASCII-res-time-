@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Colored ASCII Camera</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #000;
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+        }
+
+        canvas {
+            image-rendering: pixelated; 
+            max-width: 100%;
+            max-height: 100%;
+        }
+
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border-radius: 8px;
+            text-align: center;
+        }
+
+        button {
+            padding: 8px 16px;
+            font-size: 16px;
+            cursor: pointer;
+            background: #333;
+            color: white;
+            border: 1px solid #555;
+            border-radius: 4px;
+        }
+
+        button:hover {
+            background: #555;
+        }
+
+        /* Hide the raw video input */
+        video {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <video id="webcam" autoplay playsinline></video>
+    
+    <canvas id="asciiCanvas"></canvas>
+
+    <div id="controls">
+        <button id="toggleBtn">Start Camera</button>
+    </div>
+
+    <script>
+        const video = document.getElementById('webcam');
+        const canvas = document.getElementById('asciiCanvas');
+        const ctx = canvas.getContext('2d');
+        const toggleBtn = document.getElementById('toggleBtn');
+        
+        let isStreaming = false;
+
+        // Density string: ordered from darkest to lightest
+        // You can swap this for different character sets
+        const density = "Ñ@#W$9876543210?!abc;:+=-,._ ";
+
+        // Configuration
+        const fontSize = 12; 
+        const fontName = 'Courier New';
+
+        async function startCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                video.srcObject = stream;
+                await video.play();
+                isStreaming = true;
+                toggleBtn.textContent = "Stop Camera";
+                requestAnimationFrame(renderAscii);
+            } catch (err) {
+                console.error("Error accessing webcam: ", err);
+                alert("Could not access webcam. Please ensure permissions are granted.");
+            }
+        }
+
+        function stopCamera() {
+            const stream = video.srcObject;
+            const tracks = stream.getTracks();
+            tracks.forEach(track => track.stop());
+            video.srcObject = null;
+            isStreaming = false;
+            toggleBtn.textContent = "Start Camera";
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        toggleBtn.addEventListener('click', () => {
+            if (!isStreaming) {
+                startCamera();
+            } else {
+                stopCamera();
+            }
+        });
+
+        // Main rendering loop
+        function renderAscii() {
+            if (!isStreaming) return;
+
+            // We use an offscreen canvas (or simply logical scaling) to process pixel data
+            // We want fewer pixels than the screen resolution so we have 1 pixel per ASCII char
+            const rows = Math.floor(window.innerHeight / fontSize);
+            const cols = Math.floor(window.innerWidth / (fontSize * 0.6)); // 0.6 accounts for char aspect ratio
+
+            // Create a small internal canvas to draw the video frame onto
+            // This is how we downsample the image efficiently
+            const smallCanvas = document.createElement('canvas');
+            const smallCtx = smallCanvas.getContext('2d');
+            
+            smallCanvas.width = cols;
+            smallCanvas.height = rows;
+
+            // Draw video to small canvas
+            smallCtx.drawImage(video, 0, 0, cols, rows);
+
+            // Get the pixel data from the small canvas
+            const imageData = smallCtx.getImageData(0, 0, cols, rows);
+            const data = imageData.data;
+
+            // Set up main canvas for text rendering
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.font = `${fontSize}px ${fontName}`;
+            ctx.textBaseline = 'top';
+
+            // Loop through pixels
+            for (let y = 0; y < rows; y++) {
+                for (let x = 0; x < cols; x++) {
+                    const index = (y * cols + x) * 4;
+                    const r = data[index];
+                    const g = data[index + 1];
+                    const b = data[index + 2];
+                    
+                    // Calculate brightness (human eye perception weights)
+                    const avg = (r * 0.299 + g * 0.587 + b * 0.114);
+                    
+                    // Map brightness to a character index
+                    const len = density.length;
+                    const charIndex = Math.floor((avg / 255) * (len - 1));
+                    const char = density[charIndex];
+
+                    // Draw the character with the original color
+                    ctx.fillStyle = `rgb(${r},${g},${b})`;
+                    ctx.fillText(char, x * (fontSize * 0.6), y * fontSize);
+                }
+            }
+
+            requestAnimationFrame(renderAscii);
+        }
+    </script>
+</body>
+</html>
